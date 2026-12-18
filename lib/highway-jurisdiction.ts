@@ -1,7 +1,10 @@
 /**
  * 한국도로공사 지역본부/지사별 노선 관할 구간 매핑
  * 출처: 2026년 직제세부운영계획.hwpx (한국도로공사)
+ *       + 2026년 신설노선 유지관리기구 임시 운영계획(미래전략처, 2026.10 결재) — 관리구간 조정 반영
  * 기준: 2026년 현재 9개 지역본부 체계
+ *   - 2026.11.1부: 구례↔남원지사 관리구간 조정, 남원지사 광주전남본부 → 전북본부 이관
+ *   - 2026.12.23부(강진광주선 개통일): 남해선 서영암~강진(분) 보성지사 → 영암지사(신설) 이관
  *   - 수도권본부 (2025.3 신설): 인천·시흥·군포·화성·파주
  *   - 서울경기본부 (구 수도권본부): 수원·경기광주·동서울·이천·용인
  *
@@ -14,6 +17,8 @@ export interface JurisdictionRule {
   kmEnd: number;
   hq: string;       // 지역본부
   branch: string;   // 지사
+  from?: string;    // 시행일(YYYY-MM-DD, 한국시간, 이 날부터 적용) — 날짜가 정해진 이관 예고용
+  until?: string;   // 종료일(YYYY-MM-DD, 이 날부터 적용 안 함)
 }
 
 // ETC 4자리 코드 → 도로명 (표시용)
@@ -136,7 +141,10 @@ const JURISDICTION_RULES: JurisdictionRule[] = [
   // ═══════════════════════════════════════════════════════════
   //  남해선 — 영암순천 구간 (0101)
   // ═══════════════════════════════════════════════════════════
-  { etcCode: '0101', kmStart: 0.0,    kmEnd: 106.84,  hq: '광주전남본부', branch: '보성지사' },
+  // 서영암~강진(분) 0~22.66: 강진광주선 개통일(2026.12.23)에 보성 → 영암지사(신설) 이관
+  { etcCode: '0101', kmStart: 0.0,    kmEnd: 22.66,   hq: '광주전남본부', branch: '보성지사', until: '2026-12-23' },
+  { etcCode: '0101', kmStart: 0.0,    kmEnd: 22.66,   hq: '광주전남본부', branch: '영암지사', from: '2026-12-23' },
+  { etcCode: '0101', kmStart: 22.66,  kmEnd: 106.84,  hq: '광주전남본부', branch: '보성지사' },
 
   // ═══════════════════════════════════════════════════════════
   //  남해선 — 순천부산 구간 (0102)
@@ -155,7 +163,9 @@ const JURISDICTION_RULES: JurisdictionRule[] = [
   //  광주대구선 (0122)
   // ═══════════════════════════════════════════════════════════
   { etcCode: '0122', kmStart: 4.68,   kmEnd: 29.34,   hq: '광주전남본부', branch: '담양지사' },
-  { etcCode: '0122', kmStart: 29.34,  kmEnd: 94.38,   hq: '광주전남본부', branch: '남원지사' },
+  // 2026.11.1부 조정: 순창~남원(분)은 구례지사(←남원), 남원(분)~함양은 남원지사(전북본부 이관)
+  { etcCode: '0122', kmStart: 29.34,  kmEnd: 46.80,   hq: '광주전남본부', branch: '구례지사' },
+  { etcCode: '0122', kmStart: 46.80,  kmEnd: 94.38,   hq: '전북본부',     branch: '남원지사' },
   { etcCode: '0122', kmStart: 94.38,  kmEnd: 176.21,  hq: '대구경북본부', branch: '고령지사' },
 
   // ═══════════════════════════════════════════════════════════
@@ -228,7 +238,9 @@ const JURISDICTION_RULES: JurisdictionRule[] = [
   // ═══════════════════════════════════════════════════════════
   //  순천완주선 (0270)
   // ═══════════════════════════════════════════════════════════
-  { etcCode: '0270', kmStart: 0.0,    kmEnd: 85.83,   hq: '광주전남본부', branch: '구례지사' },
+  // 2026.11.1부 조정: 남원(분)~임실은 남원지사(←구례, 전북본부 이관)
+  { etcCode: '0270', kmStart: 0.0,    kmEnd: 58.62,   hq: '광주전남본부', branch: '구례지사' },
+  { etcCode: '0270', kmStart: 58.62,  kmEnd: 85.83,   hq: '전북본부',     branch: '남원지사' },
   { etcCode: '0270', kmStart: 85.83,  kmEnd: 117.78,  hq: '전북본부',     branch: '진안지사' },
 
   // ═══════════════════════════════════════════════════════════
@@ -471,13 +483,25 @@ export function getPrivateOperator(etcCode: string): string | null {
 /**
  * ETC 4자리 코드와 이정(km)으로 관할 지역본부/지사 조회
  */
-export function lookupJurisdiction(etcCode: string, km: number): { hq: string; branch: string } | null {
+// 오늘 날짜(한국시간, YYYY-MM-DD) — 시행일이 정해진 규칙(from/until) 판정용
+function todayKST(): string {
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function isActive(rule: JurisdictionRule, today: string): boolean {
+  if (rule.from && today < rule.from) return false;
+  if (rule.until && today >= rule.until) return false;
+  return true;
+}
+
+export function lookupJurisdiction(etcCode: string, km: number, today: string = todayKST()): { hq: string; branch: string } | null {
   // ※ 2026-08-13: 예전엔 민자 코드면 직제 조회를 아예 건너뛰었으나(민자 우선순위 시절의 잔재),
   // formatAgency()가 직제를 최우선으로 확인하도록 바뀌면서(§PRD 2-1) 이 가드가 오히려
   // 0291처럼 "민자 매핑도 있고 직제 규칙도 있는" 코드에서 직제 매칭을 무력화시키는 버그가 됨.
   // 우선순위 판단은 formatAgency()가 전담하므로 여기서는 순수하게 규칙 매칭만 한다.
-  for (const rule of JURISDICTION_RULES) {
-    if (rule.etcCode === etcCode && km >= rule.kmStart && km <= rule.kmEnd) {
+  const rules = JURISDICTION_RULES.filter(r => r.etcCode === etcCode && isActive(r, today));
+  for (const rule of rules) {
+    if (km >= rule.kmStart && km <= rule.kmEnd) {
       return { hq: rule.hq, branch: rule.branch };
     }
   }
@@ -485,8 +509,7 @@ export function lookupJurisdiction(etcCode: string, km: number): { hq: string; b
   // 경계 허용치: 규칙 시작·끝에서 ±1.5km 이내는 인접 규칙으로 흡수
   // (ETC 좌표 반올림·노선 말단 오차로 규칙 범위를 살짝 벗어나는 포인트 처리)
   let best: { rule: JurisdictionRule; gap: number } | null = null;
-  for (const rule of JURISDICTION_RULES) {
-    if (rule.etcCode !== etcCode) continue;
+  for (const rule of rules) {
     const gap = km < rule.kmStart ? rule.kmStart - km : km - rule.kmEnd;
     if (gap <= 1.5 && (!best || gap < best.gap)) best = { rule, gap };
   }
